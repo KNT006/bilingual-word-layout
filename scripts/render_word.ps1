@@ -25,7 +25,6 @@ try:
     import pymupdf
 except ImportError:
     sys.exit('Install PyMuPDF in the selected Python environment: python -m pip install pymupdf')
-w = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 dynamic = re.compile(r'^\s*(INCLUDETEXT|INCLUDEPICTURE|DDEAUTO|DDE|LINK|DATABASE|RD)\b', re.I)
 def check(code, part):
     if dynamic.match(code):
@@ -55,6 +54,7 @@ with zipfile.ZipFile(sys.argv[1]) as package:
                 continue
             stack = []
             for node in ET.fromstring(data).iter():
+                w = node.tag.rpartition('}')[0] + '}'
                 if node.tag == w + 'fldSimple':
                     check(node.get(w + 'instr', ''), name)
                 elif node.tag == w + 'fldChar':
@@ -86,11 +86,13 @@ with zipfile.ZipFile(sys.argv[1]) as package:
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 $runDir = Join-Path $root ('word-' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($runDir)
-$workingCopy = Join-Path $runDir 'working.docx'
-$pdf = Join-Path $runDir 'render.pdf'
+# Native strings prevent Windows PowerShell 5.1 marshalling an extended
+# Join-Path result as an IDispatch object when Word expects a file name.
+$workingCopy = [IO.Path]::Combine($runDir, 'working.docx')
+$pdf = [IO.Path]::Combine($runDir, 'render.pdf')
 $word = $null
 $doc = $null
-$savedOptions = @{}
+$discardChanges = 0
 try {
     $notice = & $Python -c $preflight $source $workingCopy
     if ($LASTEXITCODE -ne 0) { throw 'DOCX render preflight failed. See the message above.' }
@@ -99,10 +101,6 @@ try {
     $word.Visible = $false
     $word.DisplayAlerts = 0
     $word.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
-    foreach ($name in 'UpdateLinksAtOpen', 'UpdateLinksAtPrint', 'UpdateFieldsAtPrint') {
-        $savedOptions[$name] = $word.Options.$name
-        $word.Options.$name = $false
-    }
     # ConfirmConversions, ReadOnly, AddToRecentFiles
     $doc = $word.Documents.Open($workingCopy, $false, $true, $false)
     $doc.ExportAsFixedFormat($pdf, 17)  # wdExportFormatPDF
@@ -110,14 +108,13 @@ try {
     throw "Word could not render the DOCX. Check that desktop Word is installed and can open the document. $($_.Exception.Message)"
 } finally {
     try {
-        if ($null -ne $doc) { $doc.Close(0) }
+        if ($null -ne $doc) { $doc.Close([ref]$discardChanges) }
     } finally {
-        if ($null -ne $word) {
-            try {
-                foreach ($name in $savedOptions.Keys) { $word.Options.$name = $savedOptions[$name] }
-            } finally { $word.Quit(0) }
+        try {
+            if ($null -ne $word) { $word.Quit([ref]$discardChanges) }
+        } finally {
+            if ([IO.File]::Exists($workingCopy)) { [IO.File]::Delete($workingCopy) }
         }
-        if ([IO.File]::Exists($workingCopy)) { [IO.File]::Delete($workingCopy) }
     }
 }
 
