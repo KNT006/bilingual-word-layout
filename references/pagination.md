@@ -29,4 +29,4 @@ python scripts/word_styles.py 原稿.docx --style-id BodyText --after-pt 6 --lin
 ./scripts/render_word.ps1 -InputDocx "文稿.docx" -OutDir "work/render"
 ```
 
-其他平台可使用本机的 Word 或 LibreOffice 导出 PDF，然后用 `pdftoppm -png -r 144 成稿.pdf page` 转成逐页图片。在缩略图中对比页尾留白，再放大检查公式、字体、题注和跨页表格。PDF 字体清单可用 `pdffonts 成稿.pdf` 辅助检查替代字体。修复前后用同一渲染器；拟在 Word 提交时优先以 Word 的分页结果为准。
+其他平台可使用本机的 Word 或 LibreOffice 导出 PDF，然后用 `pdftoppm -png -r 144 成稿.pdf page` 转成逐页图片。在缩略图中对比页尾留白，再放大检查公式、字体、题注和跨页表格。PDF 字体清单可用 `pdffonts 成稿.pdf` 辅助检查。Word 有时把可见汉字导出为位图，并给透明文字层标上其他字体；这时应结合 Word 的中文字体栏、DOCX 字体槽和可见字形核对。修复前后用同一渲染器；拟在 Word 提交时优先以 Word 的分页结果为准。
