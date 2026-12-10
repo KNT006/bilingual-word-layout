@@ -11,7 +11,10 @@ from zipfile import BadZipFile, ZipFile
 
 from lxml import etree as ET
 
-from audit_layout import DOCUMENT, NS, OFF, STYLES, attr, read_xml, w
+if __package__:
+    from .audit_layout import DOCUMENT, NS, OFF, STYLES, attr, check_edit_target, read_xml, w
+else:
+    from audit_layout import DOCUMENT, NS, OFF, STYLES, attr, check_edit_target, read_xml, w
 
 
 FONT_KEYS = {"eastAsia": "eastAsiaTheme", "ascii": "asciiTheme",
@@ -172,14 +175,7 @@ def change_style(root, styles, args):
 
 
 def write_new(archive, source, output, styles):
-    if output.suffix.lower() != source.suffix.lower():
-        raise ValueError("请保留输入文件的扩展名，以匹配 Word 文件包类型。")
-    if output.resolve() == source.resolve() or output.exists():
-        raise ValueError("请指定尚不存在的新输出路径，以保留原件。")
-    if any(name.lower().startswith("_xmlsignatures/") for name in archive.namelist()):
-        raise ValueError("此文档包含数字签名。修改会使签名失效，请先准备可编辑副本。")
-    if len(set(archive.namelist())) != len(archive.namelist()):
-        raise ValueError("文件包存在同名成员，请先用 Word 另存可编辑副本。")
+    check_edit_target(archive, source, output)
     xml = ET.tostring(styles.getroottree(), encoding="UTF-8", xml_declaration=True, standalone=True)
     destination = output.open("xb")
     try:

@@ -221,13 +221,24 @@ def inspect(archive):
     return root, styles, locations, findings
 
 
-def repair(source, output, archive, root, styles, locations, selected):
+def check_edit_target(archive, source, output):
+    if output.suffix.lower() != source.suffix.lower():
+        raise ValueError("请保留输入文件的扩展名，以匹配 Word 文件包类型。")
     if output.resolve() == source.resolve() or output.exists():
         raise ValueError("输出必须是尚不存在的新文件，以保留原件。")
     if any(name.lower().startswith("_xmlsignatures/") for name in archive.namelist()):
         raise ValueError("此文档包含数字签名。修改会使签名失效，请先准备可编辑副本。")
     if len(set(archive.namelist())) != len(archive.namelist()):
         raise ValueError("文件包存在同名成员，请先用 Word 另存可编辑副本。")
+    if "word/settings.xml" in archive.namelist():
+        settings = read_xml(archive, "word/settings.xml")
+        protection = settings.find(w("documentProtection"))
+        if attr(protection, "enforcement", "0").lower() not in OFF:
+            raise ValueError("文稿已启用编辑保护。请提供可编辑的副本。")
+
+
+def repair(source, output, archive, root, styles, locations, selected):
+    check_edit_target(archive, source, output)
     for ident in selected:
         if ident not in locations or not on(styles.layers(locations[ident]), "keepNext"):
             raise ValueError(f"{ident} 不存在或未启用“与下段同页”，未输出修改件。")

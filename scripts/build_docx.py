@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Build a bilingual Word document from JSON, preserving a project template."""
+"""Build a bilingual Word document from JSON or Markdown, preserving a project template."""
 
 import argparse
+import errno
 from copy import deepcopy
 from functools import lru_cache
 from io import BytesIO
+from itertools import groupby
 import json
 import math
 import os
@@ -27,6 +29,13 @@ from docx.oxml.ns import qn
 from docx.section import Section
 from docx.shared import Cm, Inches, Pt, RGBColor
 from lxml import etree
+
+if __package__:
+    from .markdown_input import markdown_spec
+    from .simple_tables import available_column_width, insert_table, validate_table
+else:
+    from markdown_input import markdown_spec
+    from simple_tables import available_column_width, insert_table, validate_table
 
 
 ROLE_STYLES = {
@@ -56,6 +65,44 @@ def clean_text_prefixes(text):
     """Remove ornamental prefixes/separator lines from prose; return LF line breaks."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     return "\n".join(PREFIX.sub("", line, count=1) for line in lines if not SEPARATOR.fullmatch(line))
+
+
+def markdown_runs(runs, keys):
+    """Keep emphasis spans aligned while cleaning only decorative line prefixes."""
+    # The Markdown parser emits LF line endings and separate nodes for math.
+    chars, owners = [], []
+    for run in runs:
+        if "math" in run:
+            keys["InlineMath", text_value(run["math"], "math")] = None
+            value = "\x00"
+        else:
+            value = run["text"]
+        chars.append(value)
+        owners.extend([run] * len(value))
+    text = "".join(chars)
+    kept = []
+    offset = 0
+    for line in text.split("\n"):
+        if not SEPARATOR.fullmatch(line):
+            prefix = PREFIX.match(line)
+            if kept:
+                kept.append(("\n", False, False))
+            start = prefix.end() if prefix else 0
+            for i in range(start, len(line)):
+                owner = owners[offset + i]
+                if "math" in owner:
+                    kept.append((owner, False, False))
+                else:
+                    kept.append((line[i], owner["bold"], owner["italic"]))
+        offset += len(line) + 1
+    result = []
+    for (bold, italic, is_math), group in groupby(kept, key=lambda part: (part[1], part[2], isinstance(part[0], dict))):
+        if is_math:
+            result.extend(part[0] for part in group)
+        else:
+            value = "".join(part[0] for part in group)
+            result.append({"text": value, "bold": bold, "italic": italic} if bold or italic else value)
+    return result
 
 
 def content_runs(runs, literal, keys):
@@ -389,7 +436,7 @@ def pandoc_program():
         import pypandoc
         return pypandoc.get_pandoc_path()
     except (ImportError, OSError):
-        raise ValueError("Equations require Pandoc on PATH, PANDOC=/path/to/pandoc, or pip install pypandoc-binary.") from None
+        raise ValueError("Markdown and equations require Pandoc on PATH, PANDOC=/path/to/pandoc, or pip install pypandoc-binary.") from None
 
 
 def convert_math(keys):
@@ -419,7 +466,7 @@ def convert_math(keys):
     return converted
 
 
-def parse_blocks(spec):
+def parse_blocks(spec, markdown=False):
     blocks = spec.get("blocks")
     if not isinstance(blocks, list) or not blocks:
         raise ValueError("Provide a non-empty blocks array.")
@@ -443,12 +490,14 @@ def parse_blocks(spec):
                     raise ValueError(f"Block {index}: text must be a string.")
             elif not isinstance(b["runs"], list) or not b["runs"]:
                 raise ValueError(f"Block {index}: runs must be a non-empty array.")
-            runs = content_runs(b.get("runs", [b.get("text")]), literal, keys)
+            runs = markdown_runs(b["runs"], keys) if markdown else content_runs(b.get("runs", [b.get("text")]), literal, keys)
             if not runs:
                 continue
             b = {**b, "runs": runs}
         elif kind == "equation":
             keys["DisplayMath", text_value(b.get("latex"), "latex")] = None
+        elif kind == "table":
+            b = validate_table(b)
         elif kind == "figure":
             text_value(b.get("path"), "figure.path")
             if "caption" in b:
@@ -488,16 +537,8 @@ def dimension(value, label):
 
 def figure_size(image, section, block):
     s = section
-    width = (s.page_width or Cm(21)) - (s.left_margin or 0) - (s.right_margin or 0) - (s.gutter or 0)
+    width = available_column_width(section, default_width=Cm(21))
     height = (s.page_height or Cm(29.7)) - (s.top_margin or 0) - (s.bottom_margin or 0)
-    cols = s._sectPr.find(qn("w:cols"))
-    if cols is not None:
-        explicit = [int(c.get(qn("w:w"))) * 635 for c in cols.findall(qn("w:col")) if c.get(qn("w:w"))]
-        n = max(1, int(cols.get(qn("w:num"), "1")))
-        if explicit:
-            width = min(width, min(explicit))
-        elif n > 1:
-            width = (width - (n - 1) * int(cols.get(qn("w:space"), "720")) * 635) / n
     if width <= 0 or height <= Cm(1.5):
         raise ValueError("Invalid printable area. Check section margins and columns.")
     caption_reserve = Cm(1.5) if block.get("caption") else 0
@@ -507,7 +548,72 @@ def figure_size(image, section, block):
     return int(min(width, target, height_cap * image.width / image.height))
 
 
-def write_template_output(source, generated, out):
+def start_word_list(doc, style, start):
+    """Restart this list with the template's own numbering and marker format."""
+    try:
+        part = doc.part.numbering_part
+    except NotImplementedError:
+        raise ValueError("This template has no Word numbering definitions. Add a numbered or bulleted list style in Word.") from None
+    root = part.element
+    num_ids = []
+    seen = set()
+    current = style
+    while current is not None and current.style_id not in seen:
+        seen.add(current.style_id)
+        num_ids = current.element.xpath("./w:pPr/w:numPr/w:numId/@w:val")
+        if num_ids:
+            break
+        current = current.base_style
+    if not num_ids:
+        raise ValueError(f"Template style '{style.name}' has no native list definition. Assign numbering to that style in Word.")
+    try:
+        base = root.num_having_numId(int(num_ids[0]))
+    except (KeyError, ValueError):
+        raise ValueError(f"Missing list definition for template style '{style.name}'.") from None
+    # Copy overrides as well as the abstract definition ID so a template's
+    # custom marker, indentation and character font survive.
+    new = root.add_num(base.abstractNumId.val)
+    for override in base.findall(qn("w:lvlOverride")):
+        new.append(deepcopy(override))
+    level = new.find("w:lvlOverride[@w:ilvl='0']", namespaces=new.nsmap)
+    if level is None:
+        level = new.add_lvlOverride(0)
+    existing = level.find(qn("w:startOverride"))
+    if existing is None:
+        level.add_startOverride(start)
+    else:
+        existing.set(qn("w:val"), str(start))
+    return new.numId
+
+
+def publish_new(result, out):
+    """Never replace an existing path, even on volumes without hard links."""
+    try:
+        os.link(result, out)
+        return
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        unsupported = {errno.EPERM, errno.EACCES, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV}
+        if exc.errno not in unsupported and getattr(exc, "winerror", None) not in {1, 50}:
+            raise
+    if os.name == "nt":
+        # Windows rename fails if the target already exists, including on FAT.
+        os.rename(result, out)
+        return
+    # Claim the name exclusively before writing on POSIX filesystems without
+    # link support. If the copy fails, remove only the file we created.
+    with result.open("rb") as source:
+        dest = out.open("xb")
+        try:
+            with dest:
+                shutil.copyfileobj(source, dest)
+        except BaseException:
+            out.unlink(missing_ok=True)
+            raise
+
+
+def write_template_output(source, generated, out, numbering_path=None):
     # Merge only the edited body, added media/parts and new relationships.
     # Preserve package parts that a general-purpose library may round-trip
     # differently (e.g. theme, settings, custom XML, headers and style data).
@@ -519,6 +625,8 @@ def write_template_output(source, generated, out):
             path = item.filename
             data = old.read(item)
             if path == "word/document.xml":
+                data = new.read(path)
+            elif path == numbering_path:
                 data = new.read(path)
             elif path == "[Content_Types].xml":
                 types = etree.fromstring(data)
@@ -571,14 +679,21 @@ def build(args):
         raise ValueError("Choose a distinct output .docx file.")
     if out.exists() and not args.force:
         raise ValueError(f"Output exists. Choose a new name or pass --force: {out}")
-    spec = json.loads(source.read_text(encoding="utf-8-sig"))
+    text = source.read_text(encoding="utf-8-sig")
+    markdown = source.suffix.casefold() in {".md", ".markdown"}
+    spec = markdown_spec(text, pandoc_program()) if markdown else json.loads(text)
     if not isinstance(spec, dict):
         raise ValueError("Input JSON must be an object.")
     profile = args.profile or spec.get("profile", "zh")
     if profile not in {"zh", "en"}:
         raise ValueError("profile must be zh or en.")
     stylemap = spec.get("styles", {})
-    if not isinstance(stylemap, dict) or set(stylemap) - set(ROLE_STYLES):
+    if getattr(args, "style_map", None):
+        mapping = json.loads(args.style_map.read_text(encoding="utf-8-sig"))
+        if not isinstance(mapping, dict) or not isinstance(stylemap, dict):
+            raise ValueError("Style maps must be JSON objects mapping content roles to Word paragraph styles.")
+        stylemap = {**stylemap, **mapping}
+    if not isinstance(stylemap, dict) or set(stylemap) - (set(ROLE_STYLES) | {"list_bullet", "list_number"}):
         raise ValueError("Unknown styles key. Use a role named in the content schema.")
     for role, label in stylemap.items():
         text_value(label, f"styles.{role}")
@@ -595,7 +710,7 @@ def build(args):
     seed, mark = exemplar(anchor)
     section = containing_section(doc, anchor)
     seed_break = anchor.find("w:pPr/w:pageBreakBefore", namespaces=anchor.nsmap) if anchor.tag == qn("w:p") else None
-    blocks, formulas = parse_blocks(spec)
+    blocks, formulas = parse_blocks(spec, markdown=markdown)
     if not template:
         black_math(formulas)
     resolved = {}
@@ -617,18 +732,41 @@ def build(args):
             p.style = style
         return p
 
+    list_groups = {}
     for index, b in enumerate(blocks):
         kind = b["type"]
+        if kind == "table":
+            table = insert_table(doc, anchor, b, template=bool(template), section=section)
+            if index == 0 and seed_break is not None:
+                first = table.cell(0, 0).paragraphs[0]
+                first.paragraph_format.page_break_before = seed_break.get(qn("w:val"), "1") not in {"0", "off", "false"}
+            continue
         role = {"paragraph": "body", "heading": f"heading{b.get('level', 1)}"}.get(kind, kind)
-        p = paragraph(role, b.get("style"))
+        block_style = b.get("style")
+        if markdown and "list_group" in b:
+            list_role = "list_number" if block_style == "List Number" else "list_bullet"
+            block_style = stylemap.get(list_role, block_style)
+        p = paragraph(role, block_style)
+        if markdown and "list_group" in b:
+            group = b["list_group"]
+            if group not in list_groups:
+                list_groups[group] = start_word_list(doc, p.style, b["list_start"])
+            num_pr = p._p.get_or_add_pPr().get_or_add_numPr()
+            num_pr.get_or_add_ilvl().val = 0
+            num_pr.get_or_add_numId().val = list_groups[group]
         if index == 0 and seed_break is not None:
             p.paragraph_format.page_break_before = seed_break.get(qn("w:val"), "1") not in {"0", "off", "false"}
         if kind in {"heading", "paragraph", "title"}:
             for run in b.get("runs", [b.get("text")]):
-                if isinstance(run, str):
-                    r = p.add_run(run)
+                if isinstance(run, str) or "text" in run:
+                    r = p.add_run(run if isinstance(run, str) else run["text"])
                     if role == "body" and not (b.get("style") or stylemap.get("body")) and mark is not None:
                         r._r.insert(0, deepcopy(mark))
+                    if isinstance(run, dict):
+                        if run["bold"]:
+                            r.bold = True
+                        if run["italic"]:
+                            r.italic = True
                 else:
                     p._p.append(deepcopy(formulas["InlineMath", run["math"]]))
             if p._p.find(qn("m:oMath")) is not None:
@@ -664,15 +802,15 @@ def build(args):
         if template:
             memory = BytesIO()
             doc.save(memory)
-            write_template_output(template, memory, result)
+            number_part = str(doc.part.numbering_part.partname).lstrip("/") if list_groups else None
+            write_template_output(template, memory, result, number_part)
         else:
             doc.save(result)
         Document(result)  # Validate before exposing the file.
         if args.force:
             os.replace(result, out)
         else:
-            # Atomic no-overwrite publication, also for simultaneous builders.
-            os.link(result, out)
+            publish_new(result, out)
     return {"output": str(out), "template": str(template) if template else None,
             "profile": "template" if template else profile, "fonts": fonts,
             "styles": {k: sorted(v) for k, v in resolved.items()},
@@ -681,9 +819,10 @@ def build(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--input", required=True, type=Path, help="UTF-8 content JSON")
+    ap.add_argument("--input", required=True, type=Path, help="UTF-8 content JSON or Markdown (.md, .markdown)")
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--template", type=Path, help="An explicit blank DOCX/DOTX or a template with {{CONTENT}}")
+    ap.add_argument("--style-map", type=Path, help="UTF-8 JSON mapping roles such as title or heading1 to Word styles")
     ap.add_argument("--project-dir", type=Path, default=Path.cwd(), help="Search root (default: current directory)")
     ap.add_argument("--profile", choices=("zh", "en"), help="Fallback profile (default: input profile or zh)")
     ap.add_argument("--force", action="store_true", help="Allow replacement of an existing output, never the template")

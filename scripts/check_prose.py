@@ -9,7 +9,10 @@ from zipfile import BadZipFile, ZipFile
 
 from lxml import etree as ET
 
-from audit_layout import DOCUMENT, NS, read_xml, w
+if __package__:
+    from .audit_layout import DOCUMENT, NS, read_xml, w
+else:
+    from audit_layout import DOCUMENT, NS, read_xml, w
 
 
 # Each expression matches the wording under review, not the substantive claim.

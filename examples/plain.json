@@ -1,0 +1,7 @@
+{
+  "profile": "en",
+  "blocks": [
+    {"type": "title", "text": "Calibration note"},
+    {"type": "paragraph", "text": "The illustrative readings were recorded at 20 °C. 其他温度未测试。"}
+  ]
+}

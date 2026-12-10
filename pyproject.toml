@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bilingual-word-layout"
+version = "0.1.0"
+description = "Generate and inspect bilingual Word documents using project templates and native equations."
+readme = "README.en.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "KNT006 and contributors" }]
+dynamic = ["dependencies"]
+keywords = ["docx", "word", "cjk", "typography", "omml", "agent-skills"]
+
+[project.optional-dependencies]
+pandoc = ["pypandoc-binary>=1.15,<2"]
+render = ["PyMuPDF>=1.24.3,<2"]
+
+[project.scripts]
+word-layout = "bilingual_word_layout.cli:main"
+
+[project.urls]
+Repository = "https://github.com/KNT006/bilingual-word-layout"
+Issues = "https://github.com/KNT006/bilingual-word-layout/issues"
+
+[tool.setuptools]
+packages = ["bilingual_word_layout"]
+package-dir = {bilingual_word_layout = "scripts"}
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}

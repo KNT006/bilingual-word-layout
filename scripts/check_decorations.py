@@ -1,5 +1,6 @@
 """Compare section headers/footers and find manually typed decorative points."""
 import argparse
+import hashlib
 import json
 import posixpath
 import sys
@@ -8,8 +9,12 @@ from zipfile import BadZipFile, ZipFile
 
 from lxml import etree as ET
 
-from audit_layout import DOCUMENT, NS, attr, read_xml, w
-from build_docx import clean_text_prefixes
+if __package__:
+    from .audit_layout import DOCUMENT, NS, attr, read_xml, w
+    from .build_docx import clean_text_prefixes
+else:
+    from audit_layout import DOCUMENT, NS, attr, read_xml, w
+    from build_docx import clean_text_prefixes
 
 
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -37,9 +42,48 @@ def section_parts(pkg, doc):
     return sections
 
 
+def linked_content(pkg, part):
+    """Compare the relationship graph too, since a logo can change behind the same rId."""
+    pending = [part]
+    visited = set()
+    hashes = {}
+    while pending:
+        source = pending.pop()
+        if source in visited:
+            continue
+        visited.add(source)
+        directory, name = posixpath.split(source)
+        relfile = posixpath.join(directory, "_rels", name + ".rels")
+        try:
+            pkg.getinfo(relfile)
+        except KeyError:
+            continue
+        relationships = read_xml(pkg, relfile)
+        for rel in relationships:
+            target = rel.get("Target")
+            if not target:
+                raise ValueError(f"缺少关系目标：{relfile}")
+            key = (source, rel.get("Id"), rel.get("Type"))
+            if rel.get("TargetMode") == "External":
+                hashes[key] = ("external", target)
+                continue
+            target = posixpath.normpath(posixpath.join(directory, target)).lstrip("/")
+            if target not in hashes:
+                digest = hashlib.sha256()
+                with pkg.open(target) as stream:
+                    for chunk in iter(lambda: stream.read(65536), b""):
+                        digest.update(chunk)
+                hashes[target] = digest.digest()
+            hashes[key] = target
+            pending.append(target)
+    return hashes
+
+
 def inventory(path):
     with ZipFile(path) as pkg:
         doc = read_xml(pkg, DOCUMENT)
+        if doc.tag != w("document") or doc.find(w("body")) is None:
+            raise ValueError("需要 Word 过渡型 OOXML 主文档。请将文件另存为常规 DOCX 后再检查。")
         sections = section_parts(pkg, doc)
         parts = {}
         for part in {p for sec in sections for p in sec.values()}:
@@ -47,6 +91,7 @@ def inventory(path):
             # A blank paragraph style may still show a border, so report even empty parts.
             parts[part] = {
                 "xml": ET.tostring(root, method="c14n", exclusive=True),
+                "links": linked_content(pkg, part),
                 "preview": "".join(root.itertext()).strip()[:100],
                 "has_field": bool(root.xpath(".//w:fldChar | .//w:fldSimple", namespaces=NS)),
                 "has_object": bool(root.xpath(".//w:drawing | .//w:pict | .//w:object", namespaces=NS)),
@@ -92,12 +137,12 @@ def inspect(path, template):
                 status = "母版有，文稿中缺少"
             elif original is None:
                 status = "母版同节未设置"
-            elif part["xml"] == original["xml"]:
+            elif part["xml"] == original["xml"] and part["links"] == original["links"]:
                 status = "与母版同节相同"
             else:
                 status = "与母版同节有差异"
             result.append({"section": i + 1, "area": key[0], "variant": key[1], "status": status,
-                           **{k: v for k, v in (part or {}).items() if k != "xml"}})
+                           **{k: v for k, v in (part or {}).items() if k not in {"xml", "links"}}})
     return {"headers_footers": result, "typed_markers": markers}
 
 

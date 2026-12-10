@@ -1,13 +1,14 @@
 ---
 name: bilingual-word-layout
-description: 生成和编辑中英文 Word 论文与研究文档。沿用项目母版，处理字体颜色、可编辑公式及图文分页，清理 AI 添加的装饰、套话和防御性语言。适用于模板套用、双语改稿、现有 DOCX 排版和交付前检查。
+description: Generate and audit Chinese, English and bilingual Word documents. Use for DOCX/DOTX project templates, mixed CJK and Latin fonts, editable equations, figure pagination, and restrained academic editing. 适用于中英文 Word 排版、模板套用、公式、分页留白、去套话与交付检查。
+license: MIT
 ---
 
 # 中英文 Word 排版
 
 先确定项目母版、正文语言和交付文件。排版任务保留原文、数据、公式含义与图表顺序。命令中的 `scripts/` 相对于本技能目录，`--project-dir` 指向用户项目。
 
-## 个人排版偏好
+## 默认排版与项目覆盖
 
 - **页眉页脚默认留空。** 只有用户、项目母版或明确的交付规范要求时，才放页码、短标题等相应内容。不要自行添加报告名、作者、日期、横线、“机密”或生成工具署名。处理已有 AI 稿时，将多出的元素与母版逐节对照，确认后只在副本中移除对应文字或装饰。核对首页、奇偶页和“链接到前一节”；清理时保留所需的页码域、页边距和脚注。
 - **普通段落直接写正文。** 标题、题注、关键词和标签之间少用装饰分隔符。去掉 AI 手打的段首 `·`、`•`、`●` 等，以及整行装饰点。对“方法 · 结果”这类装饰性拼接，按语义改写成“方法与结果”或分成相应标题。需要列举时用 Word 的真实列表。姓名间隔号、单位或化学式里的点、数学乘点、引文和逐字转录按原意保留。
@@ -20,6 +21,8 @@ description: 生成和编辑中英文 Word 论文与研究文档。沿用项目�
 根据 [中英文改稿示例与工具选择](references/editorial.md) 选择适用的语言技能。可先用 `python scripts/check_prose.py 文稿.docx --json` 标出值得复读的段落，再逐句决定如何改。对照原稿复核数字、方向、单位、置信区间、引文、否定和适用范围，最后将定稿填回已有样式。
 
 ## 新建文档
+
+已有 Markdown 稿时，直接将其作为 `--input`，例如 `word-layout build --input paper.md --template blank.dotx --output result.docx`。标题、单层列表、简单数据表、图片和数学公式可以编辑。需要更精确的样式映射、图片宽度、逐字保留区域时使用 JSON。环境不明时运行 `word-layout doctor` 或 `python scripts/check_environment.py`。
 
 1. 优先使用用户指定的模板。否则检查项目约定与模板目录，把项目根目录明确传给生成器；即使输入 JSON 在临时目录，也要检查真实项目。多个候选时依据项目说明或用户选择传入 `--template`。给定模板无法读取时，应解决该文件的问题。
 2. 在模板上运行 `python scripts/word_styles.py 模板.docx`。辨认正文、标题层级、题注和公式的段落样式，将项目自定义名称映射到输入的 `styles`。检查空白段落携带的段落属性和字符格式，以及页眉、页脚、分节和页码域。样式表可以存在于一份完全空白的文档中。
