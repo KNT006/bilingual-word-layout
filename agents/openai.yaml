@@ -1,4 +1,4 @@
 interface:
   display_name: "中英文 Word 排版"
-  short_description: "沿用项目空白模板生成中英文论文，处理混排字体、可编辑公式和分页留白"
+  short_description: "按项目母版处理双语字体、文字颜色、公式和分页，清理多余装饰"
   default_prompt: "用 $bilingual-word-layout 按项目空白模板生成 Word，核对中英文字体、可编辑公式和每页图文排版。"

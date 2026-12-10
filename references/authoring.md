@@ -37,6 +37,19 @@
 python scripts/word_styles.py 文稿.docx --style-id Normal --cjk SimSun --latin "Times New Roman" --before-pt 0 --after-pt 6 --line-multiple 1.5 --output 字体调整稿.docx
 ```
 
+### 清理 AI 装饰
+
+新写段落或题注里的手打装饰点会自动清理。引用、语言学示例、代码等必须逐字保留的内容，可设块属性 `"preserve_text":true`。已明确是装饰的行内分隔符，可写为 `{"decoration":"•"}` 放入 `runs`；普通文本中的姓名、化学式和单位间隔号保持原样。
+
+若标题在 Word 里反复变蓝，先查看目标样式和字符直接格式。主题强调色、继承颜色和显式 RGB 都可能影响显示。给目标样式写入黑色时，用下面第一条命令；保留其余样式和直接设色的字符。第二条命令只读比较母版与文稿的分节页眉页脚，并定位手打装饰点。查看报告后到原页确认，尤其留意模板自带的页码或图标。
+
+```shell
+python scripts/word_styles.py 文稿.docx --style-id Heading1 --color 000000 --output 黑色标题.docx
+python scripts/check_decorations.py 文稿.docx --template 空白模板.docx --json
+```
+
+无模板且没有页码要求时，文稿默认使用空页眉、空页脚。若明确要求页码，在所需节内插入 Word 的 `PAGE` 域；支持首页、从指定页起算等要求时另行核对该节设置。图例的系列颜色、红色修订标记和超链接有各自用途，检查文字颜色时应分别处理。
+
 ### 没有母版时
 
 | | 中文研究稿 `zh` | 英文研究稿 `en` |

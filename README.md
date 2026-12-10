@@ -2,6 +2,10 @@
 
 一个面向 Codex 的个人 skill。它可以从项目空白 Word 模板生成双语文档，将 LaTeX 转成 Word 中可编辑的公式，也可单独找出正文段距、插图或表格造成的分页留白。
 
+无模板时，页眉页脚默认留空，标题、正文、公式和题注使用黑字。生成器清理手打的段首圆点和纯点分隔行，保留专业符号与姓名间隔号。有母版时保留原有页码及配色。
+
+生成和润色文稿时会校读中英文，删减空泛铺垫和防御性话语，保留试验局限、阴性结果和不确定性。可用 `python scripts/check_prose.py 文稿.docx --json` 定位候选句。写法与用例见 [双语改稿指南](references/editorial.md)，本机选用的技能及对应提交见 [GitHub 调研记录](references/upstreams.md)。
+
 ### 安装
 
 将仓库克隆到 Codex 技能目录下的 `bilingual-word-layout` 文件夹，然后在新的对话中调用。使用 Python 3.10 或更高版本安装依赖：

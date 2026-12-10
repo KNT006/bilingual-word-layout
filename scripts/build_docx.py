@@ -44,6 +44,56 @@ CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 DOCUMENT_CT = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 TEMPLATE_CT = "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml"
 
+# Middle dots have scientific and linguistic meanings. In prose they are a
+# prefix candidate only when separated from the next word by whitespace.
+BULLETS = "•●○◦▪▫‣⁃"
+DOTS = "·・∙.…⋯。"
+SEPARATOR = re.compile(rf"[ \t\u3000]*[{re.escape(BULLETS + DOTS)}][{re.escape(BULLETS + DOTS)} \t\u3000]*")
+PREFIX = re.compile(rf"^[ \t\u3000]*(?:(?:[{BULLETS}][ \t\u3000]*)|(?:[·・][ \t\u3000]+))+")
+
+
+def clean_text_prefixes(text):
+    """Remove ornamental prefixes/separator lines from prose; return LF line breaks."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(PREFIX.sub("", line, count=1) for line in lines if not SEPARATOR.fullmatch(line))
+
+
+def content_runs(runs, literal, keys):
+    # XML text cannot contain NUL or SOH. Use them as internal tokens so a
+    # prefix may span text runs but cannot cross an inline equation.
+    parts, equations = [], []
+    for run in runs:
+        if isinstance(run, str):
+            if "\x00" in run or "\x01" in run:
+                raise ValueError("Unsupported control character in prose.")
+            parts.append(run)
+        elif isinstance(run, dict) and set(run) == {"math"}:
+            tex = text_value(run["math"], "math")
+            keys["InlineMath", tex] = None
+            equations.append(run)
+            parts.append("\x00")
+        elif isinstance(run, dict) and set(run) == {"decoration"}:
+            marker = text_value(run["decoration"], "decoration")
+            if not SEPARATOR.fullmatch(marker):
+                raise ValueError("A decoration run may contain only ornamental dots or bullets.")
+            parts.append(marker if literal else "\x01")
+        else:
+            raise ValueError("A run must be text, a math object or a decoration object.")
+    text = "".join(parts).replace("\r\n", "\n").replace("\r", "\n")
+    if not literal:
+        text = re.sub(r"(?m)^[ \t\u3000\x01]*\x01[ \t\u3000\x01]*$", "•", text)
+        # Keep a word boundary when an explicit interior ornament was the
+        # only separator between two words (or between a word and an equation).
+        text = re.sub(r"(?<=[^\s\x01])\x01+(?=[^\s\x01])", " ", text).replace("\x01", "")
+        text = clean_text_prefixes(text)
+    result = []
+    for index, part in enumerate(text.split("\x00")):
+        if index:
+            result.append(equations[index - 1])
+        if part:
+            result.append(part)
+    return result if equations or text.strip() else []
+
 
 def text_value(value, label):
     if not isinstance(value, str) or not value.strip():
@@ -373,11 +423,14 @@ def parse_blocks(spec):
     blocks = spec.get("blocks")
     if not isinstance(blocks, list) or not blocks:
         raise ValueError("Provide a non-empty blocks array.")
-    keys = {}
+    keys, prepared = {}, []
     for index, b in enumerate(blocks, 1):
         if not isinstance(b, dict):
             raise ValueError(f"Block {index} must be an object.")
         kind = b.get("type")
+        literal = b.get("preserve_text", False)
+        if type(literal) is not bool:
+            raise ValueError(f"Block {index}: preserve_text must be true or false.")
         if "style" in b:
             text_value(b["style"], f"Block {index} style")
         if kind in {"heading", "paragraph", "title"}:
@@ -386,25 +439,45 @@ def parse_blocks(spec):
             if ("text" in b) == ("runs" in b):
                 raise ValueError(f"Block {index}: provide exactly one of text or runs.")
             if "text" in b:
-                text_value(b["text"], "text")
+                if not isinstance(b["text"], str):
+                    raise ValueError(f"Block {index}: text must be a string.")
             elif not isinstance(b["runs"], list) or not b["runs"]:
                 raise ValueError(f"Block {index}: runs must be a non-empty array.")
-            else:
-                for run in b["runs"]:
-                    if isinstance(run, str):
-                        continue
-                    if not isinstance(run, dict) or set(run) != {"math"}:
-                        raise ValueError(f"Block {index}: a run must be text or an object containing math.")
-                    keys["InlineMath", text_value(run["math"], "math")] = None
+            runs = content_runs(b.get("runs", [b.get("text")]), literal, keys)
+            if not runs:
+                continue
+            b = {**b, "runs": runs}
         elif kind == "equation":
             keys["DisplayMath", text_value(b.get("latex"), "latex")] = None
         elif kind == "figure":
             text_value(b.get("path"), "figure.path")
             if "caption" in b:
-                text_value(b["caption"], "figure.caption")
+                caption = b["caption"]
+                if not isinstance(caption, str):
+                    raise ValueError(f"Block {index}: caption must be a string.")
+                caption = caption if literal else clean_text_prefixes(caption)
+                b = {**b, "caption": caption if caption.strip() else ""}
         else:
             raise ValueError(f"Block {index}: unsupported type {kind!r}.")
-    return blocks, convert_math(keys)
+        prepared.append(b)
+    if not prepared:
+        raise ValueError("No usable content remains after removing decorative markers.")
+    return prepared, convert_math(keys)
+
+
+def black_math(formulas):
+    for node in formulas.values():
+        for run in node.iter(qn("m:r")):
+            rpr = run.find(qn("w:rPr"))
+            if rpr is None:
+                rpr = OxmlElement("w:rPr")
+                run.insert(int(run.find(qn("m:rPr")) is not None), rpr)
+            color = rpr.find(qn("w:color"))
+            if color is None:
+                color = OxmlElement("w:color")
+                rpr.append(color)
+            color.attrib.clear()
+            color.set(qn("w:val"), "000000")
 
 
 def dimension(value, label):
@@ -523,6 +596,8 @@ def build(args):
     section = containing_section(doc, anchor)
     seed_break = anchor.find("w:pPr/w:pageBreakBefore", namespaces=anchor.nsmap) if anchor.tag == qn("w:p") else None
     blocks, formulas = parse_blocks(spec)
+    if not template:
+        black_math(formulas)
     resolved = {}
 
     @lru_cache(maxsize=None)

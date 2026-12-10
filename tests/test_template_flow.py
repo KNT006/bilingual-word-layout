@@ -26,6 +26,24 @@ def run(name, *args):
 
 
 class TemplateFlow(unittest.TestCase):
+    def test_plain_document_and_meaningful_points(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, output = root / "content.json", root / "plain.docx"
+            source.write_text(json.dumps({"blocks": [
+                {"type": "title", "text": "• Measurement"},
+                {"type": "paragraph", "text": "· · ·"},
+                {"type": "paragraph", "text": "• 力矩为 1 N·m。"},
+                {"type": "paragraph", "text": "作者举例：玛丽·居里。"},
+            ]}), encoding="utf-8")
+            run("build_docx.py", "--input", source, "--project-dir", root, "--output", output)
+            doc = Document(output)
+            self.assertEqual([p.text for p in doc.paragraphs],
+                             ["Measurement", "力矩为 1 N·m。", "作者举例：玛丽·居里。"])
+            self.assertEqual(str(doc.styles["Title"].font.color.rgb), "000000")
+            report = json.loads(run("check_decorations.py", output, "--json"))
+            self.assertEqual(report, {"headers_footers": [], "typed_markers": []})
+
     def test_blank_seed_math_and_local_repair(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
