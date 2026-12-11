@@ -1,6 +1,6 @@
 # 中英文 Word 排版
 
-[English](README.en.md) · [下载发行版](https://github.com/KNT006/bilingual-word-layout/releases/latest) · [MIT 许可证](LICENSE)
+[English](README.en.md) · [下载发行版](https://github.com/KNT006/bilingual-word-layout/releases/latest) · [换机与 AI 交接记录](PROJECT_MEMORY.md) · [MIT 许可证](LICENSE)
 
 把 Markdown 或 JSON 稿件写入项目的空白 Word 母版，沿用中西文字体、段距、页边距和页码，把 LaTeX 公式存成可编辑的 Word 公式。也可以单独检查已有 DOCX，定位图前留白、标题变蓝、页眉重复或装饰点过多的原因。工具在本机处理文件，可独立运行，也可作为 Codex 技能使用。
 

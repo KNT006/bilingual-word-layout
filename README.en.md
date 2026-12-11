@@ -1,6 +1,6 @@
 # Bilingual Word Layout
 
-[中文](README.md) · [Download a release](https://github.com/KNT006/bilingual-word-layout/releases/latest) · [MIT license](LICENSE)
+[中文](README.md) · [Download a release](https://github.com/KNT006/bilingual-word-layout/releases/latest) · [Maintainer handoff (中文)](PROJECT_MEMORY.md) · [MIT license](LICENSE)
 
 Turn Markdown or structured JSON into an editable Word document using your project's DOCX or DOTX template. Preserve CJK and Latin font choices, custom paragraph styles, section margins and page fields. Write equations in LaTeX and edit them in Word. The command-line tools also help diagnose gaps before figures and unexpected changes in text color. Processing runs locally.
 
